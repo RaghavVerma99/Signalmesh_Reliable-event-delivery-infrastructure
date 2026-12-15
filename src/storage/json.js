@@ -156,6 +156,41 @@ function createStore(options) {
     return a.id < b.id ? 1 : -1;
   }
 
+  function endpointLimit(endpoint, field, fallback) {
+    if (!endpoint || endpoint[field] === undefined || endpoint[field] === null || endpoint[field] === '') return fallback;
+    const n = Number(endpoint[field]);
+    if (!Number.isFinite(n) || n < 0) return fallback;
+    return Math.floor(n);
+  }
+
+  function pruneDispatches(endpointId, now) {
+    const list = state.endpoint_dispatches[endpointId];
+    if (!Array.isArray(list) || list.length === 0) return [];
+    const cutoff = now - 60000;
+    const pruned = list.filter((ts) => typeof ts === 'number' && ts > cutoff);
+    if (pruned.length) state.endpoint_dispatches[endpointId] = pruned;
+    else delete state.endpoint_dispatches[endpointId];
+    return pruned;
+  }
+
+  function recordDispatch(endpointId, now) {
+    if (!state.endpoint_dispatches[endpointId]) state.endpoint_dispatches[endpointId] = [];
+    state.endpoint_dispatches[endpointId].push(now);
+    pruneDispatches(endpointId, now);
+  }
+
+  function endpointDispatchCount(endpointId, now) {
+    return pruneDispatches(endpointId, now).length;
+  }
+
+  function endpointInFlight(endpointId) {
+    let n = 0;
+    for (const d of state.deliveries) {
+      if (d.endpointId === endpointId && d.status === 'processing') n++;
+    }
+    return n;
+  }
+
   load();
 
   return {
