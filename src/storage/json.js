@@ -427,7 +427,7 @@ function createStore(options) {
     async updateEndpoint(id, organizationId, patch) {
       const ep = state.endpoints.find((e) => e.id === id && e.organizationId === organizationId && !e.deletedAt);
       if (!ep) return null;
-      const allowed = ['name', 'url', 'eventTypes', 'active', 'timeoutMs', 'maxAttempts', 'baseDelayMs', 'maxDelayMs'];
+      const allowed = ['name', 'url', 'eventTypes', 'active', 'timeoutMs', 'maxAttempts', 'baseDelayMs', 'maxDelayMs', 'maxConcurrency', 'rateLimitPerMinute'];
       for (const k of allowed) {
         if (patch[k] !== undefined) ep[k] = patch[k];
       }
