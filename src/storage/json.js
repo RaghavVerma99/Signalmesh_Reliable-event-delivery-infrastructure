@@ -799,8 +799,19 @@ function createStore(options) {
         state.audit = state.audit.filter((a) => a.createdAt >= cutoff);
         auditRemoved = before - state.audit.length;
       }
-      if (idempotencyRemoved || eventsRemoved || deliveriesRemoved || auditRemoved) flush();
-      return { idempotencyRemoved, eventsRemoved, deliveriesRemoved, auditRemoved };
+      const dispatchCutoff = now - 60000;
+      let dispatchBucketsPruned = 0;
+      for (const endpointId of Object.keys(state.endpoint_dispatches || {})) {
+        const list = Array.isArray(state.endpoint_dispatches[endpointId]) ? state.endpoint_dispatches[endpointId] : [];
+        const pruned = list.filter((ts) => typeof ts === 'number' && ts > dispatchCutoff);
+        if (pruned.length) state.endpoint_dispatches[endpointId] = pruned;
+        else {
+          delete state.endpoint_dispatches[endpointId];
+          dispatchBucketsPruned++;
+        }
+      }
+      if (idempotencyRemoved || eventsRemoved || deliveriesRemoved || auditRemoved || dispatchBucketsPruned) flush();
+      return { idempotencyRemoved, eventsRemoved, deliveriesRemoved, auditRemoved, dispatchBucketsPruned };
     },
   };
 
