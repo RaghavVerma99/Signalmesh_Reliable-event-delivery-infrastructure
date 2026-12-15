@@ -581,12 +581,37 @@ function createStore(options) {
         const bt = b.nextAttemptAt || b.createdAt;
         return at < bt ? -1 : 1;
       });
-      const claimed = candidates[0];
+      let claimed = null;
+      const inFlightByEndpoint = new Map();
+      const dispatchCountByEndpoint = new Map();
+      for (const d of candidates) {
+        const ep = state.endpoints.find((e) => e.id === d.endpointId) || null;
+        // Missing/deleted endpoint: preserve existing behavior (claim then dead-letter).
+        if (!ep || ep.deletedAt) {
+          claimed = d;
+          break;
+        }
+        const maxConcurrency = endpointLimit(ep, 'maxConcurrency', 0);
+        if (maxConcurrency > 0) {
+          const inFlight = inFlightByEndpoint.has(ep.id) ? inFlightByEndpoint.get(ep.id) : endpointInFlight(ep.id);
+          inFlightByEndpoint.set(ep.id, inFlight);
+          if (inFlight >= maxConcurrency) continue;
+        }
+        const rateLimitPerMinute = endpointLimit(ep, 'rateLimitPerMinute', 0);
+        if (rateLimitPerMinute > 0) {
+          const count = dispatchCountByEndpoint.has(ep.id) ? dispatchCountByEndpoint.get(ep.id) : endpointDispatchCount(ep.id, now);
+          dispatchCountByEndpoint.set(ep.id, count);
+          if (count >= rateLimitPerMinute) continue;
+        }
+        claimed = d;
+        break;
+      }
       if (!claimed) return null;
       claimed.status = 'processing';
       claimed.lockedBy = workerId;
       claimed.lockedUntil = new Date(now + leaseMs).toISOString();
       claimed.updatedAt = nowIso();
+      recordDispatch(claimed.endpointId, now);
       flush();
       return Object.assign({}, claimed);
     },
