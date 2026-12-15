@@ -18,8 +18,8 @@ instead.
 
 ## Data file
 
-- Default: `data/db.json`; production requires an absolute
-  `SIGNALMESH_DATA_FILE` on a persistent volume.
+- Default: `data/db.json` for local development; production requires an
+  explicitly set absolute `SIGNALMESH_DATA_FILE` on a persistent volume.
 - Writes go to a temporary file in the same directory, are `fsync`ed, then
   renamed over the data file. The directory is also `fsync`ed where the OS
   permits it. A failed write leaves the previous file intact.
@@ -37,19 +37,22 @@ Preferred: take a filesystem/volume snapshot of the directory containing the
 data file. Because writes are atomic renames, a snapshot sees either the old
 or the new complete file.
 
-Without snapshots, stop the process cleanly and copy the file:
+Without snapshots, stop the process cleanly and copy the file (or use the
+helper script, which verifies JSON before writing):
 
 ```bash
 sudo systemctl stop signalmesh
-sudo cp /var/lib/signalmesh/db.json /var/backups/signalmesh/db.json.<timestamp>
+node scripts/backup.js /var/backups/signalmesh/db.json.<timestamp>
+# or: sudo cp /var/lib/signalmesh/db.json /var/backups/signalmesh/db.json.<timestamp>
 sudo systemctl start signalmesh
 ```
 
 ### Restore
 
 1. Stop the process.
-2. Replace the data file with the chosen backup, preserving ownership and
-   permissions.
+2. Restore the chosen backup (the helper verifies JSON before replacing):
+   `node scripts/restore.js /var/backups/signalmesh/db.json.<timestamp>`
+   Preserve ownership and permissions.
 3. Start with the **same** `SIGNALMESH_SECRET_ENCRYPTION_KEY` (and
    `SIGNALMESH_SECRET_ENCRYPTION_KEY_PREVIOUS`, if a rotation is in progress)
    and the same `SIGNALMESH_API_KEY_PEPPER` used when the backup was taken.
@@ -63,18 +66,25 @@ receivers must deduplicate on `x-signalmesh-event-id`.
 
 ### Webhook signing secrets
 
-Encrypted secrets are tagged with a short key ID. The previous key stays
-readable while it is configured.
+Two different rotations exist:
 
-1. Set `SIGNALMESH_SECRET_ENCRYPTION_KEY` to the new 32-byte hex key.
-2. Set `SIGNALMESH_SECRET_ENCRYPTION_KEY_PREVIOUS` to the old key.
-3. Restart the service. Existing secrets still decrypt; new writes use the new
-   key.
-4. Call `POST /v1/endpoints/:id/rotate-secret` for each endpoint so its stored
-   secret is re-encrypted with the new key.
-5. Once no ciphertext uses the old key ID, remove the `..._PREVIOUS` variable
-   and restart. A missing required key fails loudly instead of producing
-   invalid signatures.
+1. **Webhook signing secret rotation** (per endpoint): `POST /v1/endpoints/:id/rotate-secret`
+   generates a new webhook signing secret, stores it encrypted with the current
+   encryption key, and keeps the previous webhook secret as
+   `signingSecretPrevious` for overlap verification. Receivers should verify
+   against both `x-signalmesh-signature` and `x-signalmesh-signature-previous`
+   during the overlap window.
+
+2. **Encryption-key rotation** (at-rest key): encrypted values are tagged with
+   a short key ID. To rotate the encryption key without changing webhook secrets:
+
+   - Set `SIGNALMESH_SECRET_ENCRYPTION_KEY` to the new 32-byte hex key.
+   - Set `SIGNALMESH_SECRET_ENCRYPTION_KEY_PREVIOUS` to the old key.
+   - Restart the service. Existing secrets still decrypt; new writes use the new key.
+   - Re-save secrets under the new key (for example by rotating endpoint webhook
+     secrets when appropriate, or by re-writing records through a maintenance task).
+   - Once no ciphertext uses the old key ID, remove `..._PREVIOUS` and restart.
+     A missing required key fails loudly instead of producing invalid signatures.
 
 ### API-key pepper
 
@@ -92,9 +102,19 @@ The worker runs a maintenance sweep every `SIGNALMESH_SWEEP_INTERVAL_MS`
 - deliveries older than `SIGNALMESH_RETENTION_DELIVERY_DAYS`,
 - audit records older than `SIGNALMESH_RETENTION_AUDIT_DAYS`.
 
-Set a retention value to `0` to keep that category forever. Retention is also
-the mechanism that bounds data-file size; there is no separate compaction
-command.
+Set a retention value to `0` to keep that category forever. To preserve
+delivery context, events referenced by deliveries that are still retained are
+kept even if they are older than `SIGNALMESH_RETENTION_EVENT_DAYS`. Retention
+is also the mechanism that bounds data-file size; there is no separate
+compaction command.
+
+## Internal worker tick
+
+`POST /internal/worker-tick` triggers one worker tick when
+`SIGNALMESH_INTERNAL_TOKEN` is configured. Requests must supply the token via
+`Authorization: Bearer <token>` or `x-signalmesh-internal-token`. When no token
+is configured the route returns 404. This is an optional scheduler hook; the
+in-process worker loop runs by default.
 
 ## Audit failures
 
