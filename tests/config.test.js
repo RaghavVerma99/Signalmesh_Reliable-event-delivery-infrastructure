@@ -13,10 +13,21 @@ const pepper = '22'.repeat(32);
 function startStore(env) {
   return execFileSync(process.execPath, ['-e', "require('./src/store')"], {
     cwd,
-    env: Object.assign({}, process.env, { SIGNALMESH_ENV: 'production' }, env),
+    env: Object.assign({}, process.env, { SIGNALMESH_ENV: 'production', SIGNALMESH_DATA_FILE: '' }, env),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 }
+
+test('production refuses a missing data file', () => {
+  assert.throws(
+    () =>
+      startStore({
+        SIGNALMESH_SECRET_ENCRYPTION_KEY: key,
+        SIGNALMESH_API_KEY_PEPPER: pepper,
+      }),
+    /explicitly set/
+  );
+});
 
 test('production refuses a relative data file', () => {
   assert.throws(

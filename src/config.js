@@ -21,9 +21,9 @@ const isProduction = env === 'production';
 /** Fail fast instead of starting a production process with unsafe defaults. */
 function assertProductionConfig() {
   if (!isProduction) return;
-  const dataFile = process.env.SIGNALMESH_DATA_FILE || path.join(__dirname, '..', 'data', 'db.json');
-  if (!path.isAbsolute(dataFile)) {
-    throw new Error('SIGNALMESH_DATA_FILE must be an absolute path in production');
+  const configuredDataFile = process.env.SIGNALMESH_DATA_FILE;
+  if (!configuredDataFile || !path.isAbsolute(configuredDataFile)) {
+    throw new Error('SIGNALMESH_DATA_FILE must be explicitly set to an absolute path in production');
   }
   if (!/^[0-9a-fA-F]{64}$/.test(process.env.SIGNALMESH_API_KEY_PEPPER || '')) {
     throw new Error('SIGNALMESH_API_KEY_PEPPER must be 32 bytes of hexadecimal in production');
@@ -69,6 +69,7 @@ module.exports = {
     auditDays: Math.max(0, int('SIGNALMESH_RETENTION_AUDIT_DAYS', 90)),
     sweepIntervalMs: Math.max(60000, int('SIGNALMESH_SWEEP_INTERVAL_MS', 15 * 60 * 1000)),
   },
+  shutdownTimeoutMs: Math.max(1000, int('SIGNALMESH_SHUTDOWN_TIMEOUT_MS', 30000)),
   log: {
     level: process.env.SIGNALMESH_LOG_LEVEL || 'info',
   },
