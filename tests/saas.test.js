@@ -481,3 +481,24 @@ test('cancel is atomic, idempotent for terminal states, and cooperative in fligh
   });
   assert.equal(successResult.delivery.status, 'succeeded', 'a completed HTTP request is recorded truthfully');
 });
+
+test('endpoint create/patch supports per-endpoint concurrency and rate caps', async () => {
+  const created = await req('POST', '/v1/endpoints', {
+    key: adminKey,
+    body: { name: 'capped', url: base + '/demo/orders', max_concurrency: 2, rate_limit_per_minute: 30 },
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.body.endpoint.max_concurrency, 2);
+  assert.equal(created.body.endpoint.rate_limit_per_minute, 30);
+
+  const patched = await req('PATCH', '/v1/endpoints/' + created.body.endpoint.id, {
+    key: adminKey,
+    body: { max_concurrency: 0, rate_limit_per_minute: 5 },
+  });
+  assert.equal(patched.status, 200);
+  assert.equal(patched.body.endpoint.max_concurrency, 0);
+  assert.equal(patched.body.endpoint.rate_limit_per_minute, 5);
+
+  const bad = await req('PATCH', '/v1/endpoints/' + created.body.endpoint.id, { key: adminKey, body: { max_concurrency: -1 } });
+  assert.equal(bad.status, 422);
+});
