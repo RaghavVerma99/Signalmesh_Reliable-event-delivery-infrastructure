@@ -50,6 +50,8 @@ function publicEndpoint(ep) {
     max_attempts: ep.maxAttempts || 3,
     base_delay_ms: ep.baseDelayMs == null ? 2000 : ep.baseDelayMs,
     max_delay_ms: ep.maxDelayMs == null ? 3600000 : ep.maxDelayMs,
+    max_concurrency: ep.maxConcurrency == null ? 0 : ep.maxConcurrency,
+    rate_limit_per_minute: ep.rateLimitPerMinute == null ? 0 : ep.rateLimitPerMinute,
     created_at: ep.createdAt,
     updated_at: ep.updatedAt,
     deleted_at: ep.deletedAt || null,
