@@ -63,6 +63,7 @@ module.exports = {
     maxEventTypes: Math.max(1, int('SIGNALMESH_MAX_EVENT_TYPES', 100)),
     // 0 means unlimited. Per-endpoint values can be set lower via the API.
     defaultMaxConcurrency: Math.max(0, int('SIGNALMESH_ENDPOINT_MAX_CONCURRENCY', 0)),
+    defaultRateLimitPerMinute: Math.max(0, int('SIGNALMESH_ENDPOINT_RATE_LIMIT_PER_MINUTE', 0)),
   },
   retention: {
     // Rows older than this are removed by the maintenance sweep.
