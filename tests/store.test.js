@@ -153,6 +153,34 @@ test('event listing paginates with a cursor', async () => {
   }
 });
 
+test('retention keeps events referenced by surviving deliveries', async () => {
+  const { store, dataFile } = tempStore();
+  try {
+    await store.init();
+    const org = await store.createOrganization('o');
+    const old = new Date(Date.now() - 10 * 86400000).toISOString();
+    const recent = new Date().toISOString();
+    await store.ingestEvent({
+      event: { id: 'evt_old', organizationId: org.id, eventType: 'x', data: { keep: true }, occurredAt: null, metadata: {}, createdAt: old, deliveries: ['dlv_recent'] },
+      deliveries: [delivery(org.id, 'evt_old', 'ep', 'dlv_recent')],
+      idempotency: null,
+    });
+    // Make the delivery recent but leave the event old.
+    await store.updateDelivery('dlv_recent', org.id, { createdAt: recent, updatedAt: recent });
+
+    const result = await store.sweepExpired({ eventDays: 1, deliveryDays: 30, auditDays: 0 });
+    assert.equal(result.eventsRemoved, 0);
+    assert.equal((await store.getEvent('evt_old', org.id)).id, 'evt_old');
+    assert.equal((await store.listDeliveries({ organizationId: org.id })).total, 1);
+  } finally {
+    try {
+      fs.unlinkSync(dataFile);
+    } catch {
+      /* ignore */
+    }
+  }
+});
+
 test('audit log is tenant scoped', async () => {
   const { store, dataFile } = tempStore();
   try {

@@ -35,6 +35,11 @@ function createStore(options) {
 
   function flush() {
     fs.mkdirSync(dataDir, { recursive: true });
+    try {
+      fs.chmodSync(dataDir, 0o700);
+    } catch {
+      /* best effort */
+    }
     // Durability (NFR-001): write a complete temp file, fsync it, then rename
     // it over the data file. Opening the live file with 'w' truncates it before
     // the new content reaches disk, so a crash mid-write destroyed all data.
@@ -48,6 +53,11 @@ function createStore(options) {
         fs.closeSync(fd);
       }
       fs.renameSync(tempFile, dataFile);
+      try {
+        fs.chmodSync(dataFile, 0o600);
+      } catch {
+        /* best effort */
+      }
     } catch (err) {
       try {
         fs.unlinkSync(tempFile);
@@ -156,6 +166,23 @@ function createStore(options) {
     async close() {},
 
     async ping() {
+      fs.mkdirSync(dataDir, { recursive: true });
+      fs.accessSync(dataDir, fs.constants.R_OK | fs.constants.W_OK | fs.constants.X_OK);
+      if (fs.existsSync(dataFile)) {
+        fs.accessSync(dataFile, fs.constants.R_OK | fs.constants.W_OK);
+        // A size-0 or non-object file should fail closed, same as load().
+        const stat = fs.statSync(dataFile);
+        if (!stat.isFile()) throw new Error('SignalMesh data file is not a regular file: ' + dataFile);
+      }
+      const probe = path.join(dataDir, '.' + path.basename(dataFile) + '.probe-' + process.pid + '-' + Date.now() + '.tmp');
+      const fd = fs.openSync(probe, 'w');
+      try {
+        fs.writeSync(fd, '{"ok":true}');
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
+      fs.unlinkSync(probe);
       return true;
     },
 
@@ -199,6 +226,55 @@ function createStore(options) {
       state.keys.push(rec);
       flush();
       return { id: rec.id, name: rec.name, key, prefix: rec.prefix, scopes: rec.scopes, organizationId: rec.organizationId, createdAt: rec.createdAt };
+    },
+
+    async bootstrapFirstKey(input) {
+      if (state.keys.length > 0) return { created: false };
+      const org = { id: genId('org'), name: input.organizationName || 'default', createdAt: nowIso() };
+      state.organizations.push(org);
+      const key = 'rel_' + crypto.randomBytes(4).toString('hex') + crypto.randomBytes(12).toString('hex');
+      const rec = {
+        id: genId('key'),
+        organizationId: org.id,
+        name: input.name || 'default',
+        keyHash: hashApiKey(key),
+        prefix: key.slice(0, 12),
+        scopes: input.scopes || ['admin'],
+        createdAt: nowIso(),
+        revokedAt: null,
+      };
+      state.keys.push(rec);
+      flush();
+      return {
+        created: true,
+        organization: org,
+        key: { id: rec.id, name: rec.name, key, prefix: rec.prefix, scopes: rec.scopes, organizationId: rec.organizationId, createdAt: rec.createdAt },
+      };
+    },
+
+    async rotateKey(id, organizationId) {
+      const existing = state.keys.find((k) => k.id === id && k.organizationId === organizationId);
+      if (!existing || existing.revokedAt) return null;
+      const key = 'rel_' + crypto.randomBytes(4).toString('hex') + crypto.randomBytes(12).toString('hex');
+      const now = nowIso();
+      existing.revokedAt = now;
+      const rec = {
+        id: genId('key'),
+        organizationId: existing.organizationId,
+        name: existing.name,
+        keyHash: hashApiKey(key),
+        prefix: key.slice(0, 12),
+        scopes: Array.isArray(existing.scopes) ? existing.scopes.slice() : ['admin'],
+        createdAt: now,
+        revokedAt: null,
+        rotatedFrom: existing.id,
+      };
+      state.keys.push(rec);
+      flush();
+      return {
+        revokedKeyId: existing.id,
+        key: { id: rec.id, name: rec.name, key, prefix: rec.prefix, scopes: rec.scopes, organizationId: rec.organizationId, createdAt: rec.createdAt },
+      };
     },
 
     async findKeyByToken(token) {
@@ -524,13 +600,15 @@ function createStore(options) {
       const { deliveryId, workerId, attempt, outcome } = input;
       const d = state.deliveries.find((row) => row.id === deliveryId);
       if (!d) return null;
-      // Stale-worker protection: only the current lease holder may write.
-      if (d.lockedBy && workerId && d.lockedBy !== workerId) {
-        return { delivery: d, stale: true, dead: false };
-      }
       // A cancelled row must never be resurrected by a late worker outcome.
       if (d.status === 'cancelled') {
         return { delivery: d, stale: false, cancelled: true, dead: false };
+      }
+      // Stale-worker protection: only the current in-flight lease holder may
+      // write. A reclaimed lease clears lockedBy and moves the row back to
+      // pending, so a late worker (post-reclaim, pre-new-claim) is rejected.
+      if (workerId && (d.lockedBy !== workerId || d.status !== 'processing')) {
+        return { delivery: d, stale: true, dead: false };
       }
       if (!Array.isArray(d.attempts)) d.attempts = [];
       d.attempts.push(attempt);
@@ -640,18 +718,18 @@ function createStore(options) {
       let eventsRemoved = 0;
       let deliveriesRemoved = 0;
       let auditRemoved = 0;
-      if (opts.eventDays) {
-        const cutoff = new Date(now - opts.eventDays * 86400000).toISOString();
-        const before = state.events.length;
-        state.events = state.events.filter((e) => e.createdAt >= cutoff);
-        eventsRemoved = before - state.events.length;
-      }
       if (opts.deliveryDays) {
         const cutoff = new Date(now - opts.deliveryDays * 86400000).toISOString();
-        const keep = new Set(state.events.map((e) => e.id));
         const before = state.deliveries.length;
-        state.deliveries = state.deliveries.filter((d) => d.createdAt >= cutoff || keep.has(d.eventId));
+        state.deliveries = state.deliveries.filter((d) => d.createdAt >= cutoff);
         deliveriesRemoved = before - state.deliveries.length;
+      }
+      if (opts.eventDays) {
+        const cutoff = new Date(now - opts.eventDays * 86400000).toISOString();
+        const referencedByDelivery = new Set(state.deliveries.map((d) => d.eventId));
+        const before = state.events.length;
+        state.events = state.events.filter((e) => e.createdAt >= cutoff || referencedByDelivery.has(e.id));
+        eventsRemoved = before - state.events.length;
       }
       if (opts.auditDays) {
         const cutoff = new Date(now - opts.auditDays * 86400000).toISOString();
