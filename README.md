@@ -135,3 +135,59 @@ Retries and delivery caps are configurable per endpoint at runtime
   new secret once.
 - **API-key pepper:** changing it invalidates every stored key hash, so it has
   no in-place rotation path.
+
+## Deployment
+
+Run one long-lived process with Node.js 22+ and a persistent directory:
+
+```bash
+npm ci --omit=dev
+SIGNALMESH_ENV=production \
+SIGNALMESH_DATA_FILE=/var/lib/signalmesh/db.json \
+SIGNALMESH_SECRET_ENCRYPTION_KEY=<32-byte-hex> \
+SIGNALMESH_API_KEY_PEPPER=<32-byte-hex> \
+  npm start
+```
+
+Use a process supervisor such as systemd. Only one process may own the data
+file: do not run replicas, separate API/worker processes, or serverless
+workers against it. For multiple hosts, put a shared queue/storage layer in
+front of the service instead of sharing the file.
+
+## Operations
+
+| Need                    | Use                                                                 |
+| ----------------------- | ------------------------------------------------------------------- |
+| Liveness                | `GET /healthz`                                                      |
+| Storage readiness       | `GET /readyz` — 503 when the data file cannot be written            |
+| Delivery health         | `GET /healthz/workers` — 503 when no heartbeat is fresh             |
+| Metrics                 | `GET /metrics` (Prometheus)                                         |
+| Backup                  | `npm run backup -- /var/backups/signalmesh/db.json.<timestamp>`     |
+| Restore                 | `npm run restore -- /var/backups/signalmesh/db.json.<timestamp>`    |
+| Load probe (local only) | `npm run bench -- http://127.0.0.1:8080 500`                        |
+
+Backups are verified as parseable JSON before writing or restoring. Restoring
+older state can resend events, so receivers must stay idempotent. Alert on
+`/healthz/workers`; do not remove instances from rotation on a worker-only
+outage. Full procedures, alert suggestions, and retention behavior are in
+[`docs/OPERATIONS.md`](./docs/OPERATIONS.md).
+
+## Development
+
+```bash
+npm run check          # lint + format check + tests (the full gate)
+npm test               # node:test suite
+npm run test:coverage  # same, with experimental coverage
+npm run lint:fix       # autofix lint issues
+npm run format         # rewrite formatting
+npm run smoke          # end-to-end flow against a running server
+```
+
+`npm run check` also fails when a public Express route and `api/openapi.yaml`
+drift apart; demo and internal routes are intentionally excluded. Tests use an
+explicit `"tests/*.test.js"` glob because Node 22/24 treats `--test` arguments
+as paths rather than directories.
+
+`tests/failure-injection.test.js` covers the durability edge cases directly:
+failed `fsync`/`rename`, abandoned temp files, corrupt state, a worker
+`SIGKILL`ed after claiming a delivery, and hostile response bodies.
