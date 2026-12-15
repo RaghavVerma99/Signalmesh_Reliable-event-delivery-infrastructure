@@ -217,6 +217,10 @@ paths:
                 active: { type: boolean }
                 timeout_seconds: { type: number }
                 max_attempts: { type: integer }
+                base_delay_ms: { type: integer, minimum: 0 }
+                max_delay_ms: { type: integer, minimum: 0 }
+                max_concurrency: { type: integer, minimum: 0, description: 'Max in-flight deliveries for this endpoint (0 = unlimited)' }
+                rate_limit_per_minute: { type: integer, minimum: 0, description: 'Max delivery dispatches per minute for this endpoint (0 = unlimited)' }
                 max_concurrency: { type: integer, minimum: 0, description: 'Max in-flight deliveries for this endpoint (0 = unlimited)' }
                 rate_limit_per_minute: { type: integer, minimum: 0, description: 'Max delivery dispatches per minute for this endpoint (0 = unlimited)' }
       responses:
