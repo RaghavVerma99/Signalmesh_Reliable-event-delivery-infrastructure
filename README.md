@@ -191,3 +191,24 @@ as paths rather than directories.
 `tests/failure-injection.test.js` covers the durability edge cases directly:
 failed `fsync`/`rename`, abandoned temp files, corrupt state, a worker
 `SIGKILL`ed after claiming a delivery, and hostile response bodies.
+
+## Limitations
+
+- The JSON store coordinates a single host only; there is no replication.
+- Rate limiting is per process; use a gateway for a hard multi-instance cap.
+- `/dashboard` and `/demo/*` are unauthenticated demo surfaces, disabled by
+  default in production. Enable only for local/demo use with
+  `SIGNALMESH_ENABLE_DASHBOARD=true`.
+- The engine verifies signatures but does not reject stale timestamps; receivers
+  must enforce a freshness window (the bundled demo receiver does).
+- Audit write failures are logged and signalled with `X-Audit-Write-Failed: 1`,
+  but are not queued for automatic retry.
+- Backups are whole-file snapshots; there is no point-in-time recovery.
+- No OpenTelemetry tracing yet.
+
+## Next steps
+
+1. Endpoint verification handshake before activation.
+2. Durable audit retry queue with bounded backoff.
+3. `docs/architecture.md` and `docs/security.md` for operators and reviewers.
+4. Release automation: CHANGELOG, version tags, and a published artifact.
