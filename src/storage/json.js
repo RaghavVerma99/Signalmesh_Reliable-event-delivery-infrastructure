@@ -30,6 +30,7 @@ function createStore(options) {
       idempotency: {},
       audit: [],
       worker_heartbeats: [],
+      endpoint_dispatches: {},
     };
   }
 
@@ -102,6 +103,7 @@ function createStore(options) {
       idempotency: parsed.idempotency || {},
       audit: parsed.audit || [],
       worker_heartbeats: parsed.worker_heartbeats || [],
+      endpoint_dispatches: parsed.endpoint_dispatches && typeof parsed.endpoint_dispatches === 'object' && !Array.isArray(parsed.endpoint_dispatches) ? parsed.endpoint_dispatches : {},
     };
     // Files written before cancellation support have no flag; normalise it
     // in memory so every consumer sees the same shape.
