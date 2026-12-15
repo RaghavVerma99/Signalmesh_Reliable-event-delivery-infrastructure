@@ -571,6 +571,14 @@ function createApp(deps) {
       if (maxAttempts > config.delivery.maxAttempts) {
         return res.status(422).json(errorBody('validation_failed', 'max_attempts exceeds the maximum of ' + config.delivery.maxAttempts, req.id));
       }
+      const maxConcurrency = body.max_concurrency === undefined ? config.delivery.defaultMaxConcurrency : body.max_concurrency;
+      const rateLimitPerMinute = body.rate_limit_per_minute === undefined ? config.delivery.defaultRateLimitPerMinute : body.rate_limit_per_minute;
+      if (typeof maxConcurrency !== 'number' || !Number.isInteger(maxConcurrency) || maxConcurrency < 0) {
+        return res.status(422).json(errorBody('validation_failed', 'max_concurrency must be an integer >= 0 (0 = unlimited)', req.id));
+      }
+      if (typeof rateLimitPerMinute !== 'number' || !Number.isInteger(rateLimitPerMinute) || rateLimitPerMinute < 0) {
+        return res.status(422).json(errorBody('validation_failed', 'rate_limit_per_minute must be an integer >= 0 (0 = unlimited)', req.id));
+      }
       const signingSecret = 'whsec_' + crypto.randomBytes(4).toString('hex') + crypto.randomBytes(8).toString('hex');
       const endpoint = await store.insertEndpoint({
         id: genId('ep'),
@@ -584,6 +592,8 @@ function createApp(deps) {
         maxAttempts,
         baseDelayMs: defaultBaseDelayMs,
         maxDelayMs: defaultMaxDelayMs,
+        maxConcurrency,
+        rateLimitPerMinute,
         createdAt: nowIso(),
         updatedAt: nowIso(),
         deletedAt: null,
