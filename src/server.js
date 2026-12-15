@@ -42,7 +42,7 @@ async function shutdown(signal) {
   };
   if (server) server.close(finish);
   else finish();
-  setTimeout(() => process.exit(0), 5000).unref();
+  setTimeout(() => process.exit(0), config.shutdownTimeoutMs).unref();
 }
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));

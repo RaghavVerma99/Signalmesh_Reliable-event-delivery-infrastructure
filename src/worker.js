@@ -13,6 +13,12 @@ const logger = createLogger({ base: { component: 'worker' } });
 
 const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
 
+function sanitizeExcerpt(text) {
+  if (text == null) return null;
+  // eslint-disable-next-line no-control-regex -- intentionally strips control chars from untrusted responses
+  return String(text).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
+}
+
 const DEFAULT_TIMEOUT_MS = Math.max(1, parseInt(process.env.SIGNALMESH_DELIVERY_TIMEOUT_MS || '10000', 10) || 10000);
 const DEFAULT_MAX_ATTEMPTS = Math.max(1, parseInt(process.env.SIGNALMESH_MAX_ATTEMPTS || '8', 10) || 8);
 const DEFAULT_BASE_DELAY_MS = Math.max(0, parseInt(process.env.SIGNALMESH_RETRY_BASE_DELAY_MS || '2000', 10) || 2000);
@@ -28,7 +34,14 @@ function recordDeliveryOutcome(outcome, durationMs) {
   metrics.inc('delivery_attempts_total');
   metrics.observeDuration(durationMs / 1000);
   if (outcome.type === 'succeeded') metrics.inc('delivery_success_total');
-  if (outcome.type === 'dead') metrics.inc('delivery_dead_letter_total');
+  if (outcome.type === 'retry') {
+    metrics.inc('delivery_failure_total');
+    metrics.inc('delivery_retry_scheduled_total');
+  }
+  if (outcome.type === 'dead') {
+    metrics.inc('delivery_failure_total');
+    metrics.inc('delivery_dead_letter_total');
+  }
 }
 
 const safeLookup = createSafeLookup();
@@ -86,7 +99,7 @@ function httpPost(urlString, headers, body, timeoutMs) {
           succeed({
             statusCode: res.statusCode,
             headers: res.headers,
-            body: Buffer.concat(chunks).toString('utf8') || null,
+            body: sanitizeExcerpt(Buffer.concat(chunks).toString('utf8')) || null,
             truncated: size > MAX_RESPONSE_BYTES,
           })
         );
@@ -206,7 +219,20 @@ function createWorker(store, options) {
 
         const body = JSON.stringify(envelope);
         const timestamp = Math.floor(Date.now() / 1000);
-        const signature = signDelivery(decryptSecret(endpoint.signingSecret), timestamp, body);
+
+        let signature;
+        let signaturePrevious = null;
+        try {
+          signature = signDelivery(decryptSecret(endpoint.signingSecret), timestamp, body);
+          if (endpoint.signingSecretPrevious) {
+            signaturePrevious = signDelivery(decryptSecret(endpoint.signingSecretPrevious), timestamp, body);
+          }
+        } catch (err) {
+          const configErr = new Error('endpoint_secret_invalid');
+          configErr.code = 'endpoint_secret_invalid';
+          configErr.cause = err;
+          throw configErr;
+        }
 
         const destCheck = await recheckDeliveryDestination(endpoint.url);
         if (!destCheck.ok) {
@@ -214,8 +240,6 @@ function createWorker(store, options) {
           blocked.code = 'destination_blocked';
           throw blocked;
         }
-
-        const signaturePrevious = endpoint.signingSecretPrevious ? signDelivery(decryptSecret(endpoint.signingSecretPrevious), timestamp, body) : null;
         const outboundHeaders = {
           'content-type': 'application/json',
           'x-signalmesh-event-id': delivery.eventId,
@@ -261,6 +285,10 @@ function createWorker(store, options) {
       attempt.durationMs = Date.now() - startedAtMs;
       if (err && (err.code === 'destination_blocked' || err.code === 'blocked_address')) {
         outcome = { type: 'dead', error: 'destination_blocked', statusCode: null, responseExcerpt: null };
+      } else if (err && err.code === 'endpoint_secret_invalid') {
+        // Misconfigured/undecryptable secrets are permanent configuration errors.
+        // Retrying would burn attempts and hide the operator action needed.
+        outcome = { type: 'dead', error: 'endpoint_secret_invalid', statusCode: null, responseExcerpt: null };
       } else {
         const timedOut = !!(err && (err.code === 'ETIMEDOUT' || err.name === 'TimeoutError'));
         const errorClass = timedOut ? 'timeout' : 'network';
@@ -313,6 +341,7 @@ function createWorker(store, options) {
             logger.info('expired_leases_reclaimed', { worker_id: workerId, count: reclaimed });
           }
         } catch (err) {
+          metrics.inc('worker_claim_errors_total');
           logger.warn('lease_reclaim_failed', { worker_id: workerId, error: String(err && err.message ? err.message : err) });
         }
       }

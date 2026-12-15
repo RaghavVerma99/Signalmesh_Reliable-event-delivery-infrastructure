@@ -7,7 +7,13 @@ const COUNTER_KEYS = [
   'deliveries_created_total',
   'delivery_attempts_total',
   'delivery_success_total',
+  'delivery_failure_total',
+  'delivery_retry_scheduled_total',
   'delivery_dead_letter_total',
+  'worker_claim_errors_total',
+  'lease_reclaims_total',
+  'delivery_stale_attempts_total',
+  'delivery_cancel_skips_total',
 ];
 
 const GAUGE_KEYS = ['queue_depth', 'oldest_pending_age_seconds', 'worker_active_count', 'worker_last_tick_timestamp_seconds'];
