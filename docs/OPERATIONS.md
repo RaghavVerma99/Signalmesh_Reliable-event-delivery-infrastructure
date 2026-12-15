@@ -92,6 +92,18 @@ Two different rotations exist:
 changing it invalidates every key hash, so all clients would need new keys.
 Treat it as permanent and back it up with the same care as the data file.
 
+## Endpoint delivery caps
+
+Each endpoint can be configured with:
+
+- `max_concurrency` — maximum in-flight deliveries (`processing`) for the endpoint. `0` means unlimited.
+- `rate_limit_per_minute` — maximum dispatch starts per rolling minute. `0` means unlimited.
+
+Defaults are `SIGNALMESH_ENDPOINT_MAX_CONCURRENCY` and
+`SIGNALMESH_ENDPOINT_RATE_LIMIT_PER_MINUTE` (both default to `0`). Capped
+deliveries remain queued/retry-scheduled and are claimed when capacity becomes
+available; they are not dropped.
+
 ## Retention
 
 The worker runs a maintenance sweep every `SIGNALMESH_SWEEP_INTERVAL_MS`
