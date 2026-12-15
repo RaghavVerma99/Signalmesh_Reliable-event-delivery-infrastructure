@@ -9,7 +9,7 @@ const path = require('path');
 const dataFile = path.join(os.tmpdir(), 'signalmesh-saas-' + Date.now() + '-' + Math.random().toString(16).slice(2) + '.json');
 process.env.SIGNALMESH_DATA_FILE = dataFile;
 process.env.SIGNALMESH_RATE_LIMIT = 'false';
-process.env.SIGNALMESH_ENABLE_DASHBOARD = 'false';
+process.env.SIGNALMESH_ENABLE_DASHBOARD = 'true';
 process.env.SIGNALMESH_ENV = 'development';
 
 const store = require('../src/store');
@@ -100,6 +100,25 @@ async function otherTenantKey(name) {
   const created = await store.createKey({ name: name, organizationId: org.id });
   return created.key;
 }
+
+test('api key rotation revokes the old key and returns a working replacement', async () => {
+  const created = await req('POST', '/v1/keys', { key: adminKey, body: { name: 'rotate-me', scopes: ['events:read'] } });
+  assert.equal(created.status, 201);
+  const oldKey = created.body.key.key;
+  const oldId = created.body.key.id;
+
+  const rotated = await req('POST', '/v1/keys/' + oldId + '/rotate', { key: adminKey });
+  assert.equal(rotated.status, 201);
+  assert.equal(rotated.body.rotated_from, oldId);
+  assert.ok(rotated.body.key.key.startsWith('rel_'));
+  assert.notEqual(rotated.body.key.key, oldKey);
+
+  const oldUse = await req('GET', '/v1/events', { key: oldKey });
+  assert.equal(oldUse.status, 401);
+
+  const newUse = await req('GET', '/v1/events', { key: rotated.body.key.key });
+  assert.equal(newUse.status, 200);
+});
 
 test('scopes: a write scope is required for mutations', async () => {
   const admin = adminKey;
@@ -378,6 +397,13 @@ test('replay is restricted to terminal outcomes and creates one new generation',
 
   const list = await req('GET', '/v1/deliveries?event_id=' + eventId, { key: adminKey });
   assert.equal(list.body.total, 2, 'exactly one replay generation is created');
+  const replayedDelivery = list.body.data.find((d) => d.id === replayed.body.delivery_id);
+  assert.equal(replayedDelivery.replay_of, id);
+
+  const eventDetail = await req('GET', '/v1/events/' + eventId, { key: adminKey });
+  assert.equal(eventDetail.status, 200);
+  assert.equal(eventDetail.body.event.id, eventId);
+  assert.equal(eventDetail.body.deliveries.length, 2);
 
   await setDeliveryStatus(id, 'cancelled');
   const cancelled = await req('POST', '/v1/deliveries/' + id + '/replay', { key: adminKey });
@@ -426,6 +452,8 @@ test('cancel is atomic, idempotent for terminal states, and cooperative in fligh
 
   const inFlight = await seedApiDelivery(adminKey);
   await setDeliveryStatus(inFlight.id, 'processing');
+  const inFlightRecord = (await store.getDelivery(inFlight.id, null)).delivery;
+  await store.updateDelivery(inFlight.id, inFlightRecord.organizationId, { lockedBy: 'w-in-flight' });
   const requested = await req('POST', '/v1/deliveries/' + inFlight.id + '/cancel', { key: adminKey });
   assert.equal(requested.status, 200);
   assert.equal(requested.body.cancellation_requested, true);
@@ -442,6 +470,8 @@ test('cancel is atomic, idempotent for terminal states, and cooperative in fligh
 
   const succeededSeed = await seedApiDelivery(adminKey);
   await setDeliveryStatus(succeededSeed.id, 'processing');
+  const succeededRecord = (await store.getDelivery(succeededSeed.id, null)).delivery;
+  await store.updateDelivery(succeededSeed.id, succeededRecord.organizationId, { lockedBy: 'w-in-flight-2' });
   await req('POST', '/v1/deliveries/' + succeededSeed.id + '/cancel', { key: adminKey });
   const successResult = await store.recordAttempt({
     deliveryId: succeededSeed.id,

@@ -174,6 +174,34 @@ test('expired leases are reclaimed and the delivery becomes claimable again', as
   }
 });
 
+test('a late result after lease reclaim is rejected as stale', async () => {
+  const { store, dataFile } = tempStore();
+  try {
+    await store.init();
+    await seedDelivery(store);
+    await store.claimDueDelivery('dead-worker', 5);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(await store.reclaimExpiredLeases(), 1);
+
+    const result = await store.recordAttempt({
+      deliveryId: 'dlv_test',
+      workerId: 'dead-worker',
+      attempt: attempt(1, 200),
+      outcome: { type: 'succeeded', error: null, statusCode: 200 },
+    });
+    assert.equal(result.stale, true);
+    const current = await store.getDelivery('dlv_test', null);
+    assert.equal(current.delivery.status, 'pending');
+    assert.equal(current.delivery.attemptCount, 0);
+  } finally {
+    try {
+      fs.unlinkSync(dataFile);
+    } catch {
+      /* ignore */
+    }
+  }
+});
+
 test('worker tick reclaims expired leases before claiming new work', async () => {
   const { store, dataFile } = tempStore();
   try {
@@ -219,13 +247,67 @@ test('a stale attempt is not counted as a successful delivery', async () => {
   }
 });
 
+test('worker dead-letters an undecryptable endpoint secret as a config error', async () => {
+  const { store, dataFile } = tempStore();
+  try {
+    await store.init();
+    const now = new Date().toISOString();
+    const org = await store.createOrganization('test');
+    await store.insertEndpoint({
+      id: 'ep_bad_secret',
+      organizationId: org.id,
+      name: 'bad-secret',
+      url: 'http://127.0.0.1:9/hook',
+      eventTypes: ['x'],
+      active: true,
+      signingSecret: 'enc:v1:deadbeef:AAAA',
+      timeoutMs: 1000,
+      maxAttempts: 3,
+      baseDelayMs: 10,
+      maxDelayMs: 100,
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+    });
+    const event = { id: 'evt_bad', organizationId: org.id, eventType: 'x', data: {}, occurredAt: null, metadata: {}, createdAt: now, deliveries: ['dlv_bad'] };
+    const delivery = {
+      id: 'dlv_bad',
+      organizationId: org.id,
+      eventId: event.id,
+      eventType: 'x',
+      endpointId: 'ep_bad_secret',
+      status: 'pending',
+      attemptCount: 0,
+      nextAttemptAt: new Date(Date.now() - 1000).toISOString(),
+      lastStatusCode: null,
+      lastError: null,
+      createdAt: now,
+      updatedAt: now,
+      attempts: [],
+    };
+    await store.ingestEvent({ event, deliveries: [delivery], idempotency: null });
+    const worker = createWorker(store, { workerId: 'w-bad-secret' });
+    const claimed = await store.claimDueDelivery('w-bad-secret', 30000);
+    const result = await worker.runAttempt(claimed);
+    assert.equal(result.delivery.status, 'dead_lettered');
+    assert.equal(result.delivery.lastError, 'endpoint_secret_invalid');
+  } finally {
+    try {
+      fs.unlinkSync(dataFile);
+    } catch {
+      /* ignore */
+    }
+  }
+});
+
 test('worker dead-letters a destination that fails the SSRF check', async () => {
   const { store, dataFile } = tempStore();
   try {
     await store.init();
-    const seeded = await seedDelivery(store, 'http://10.0.0.5/hook');
+    await seedDelivery(store, 'http://10.0.0.5/hook');
     const worker = createWorker(store, { workerId: 'w-ssrf' });
-    const result = await worker.runAttempt(seeded.delivery);
+    const claimed = await store.claimDueDelivery('w-ssrf', 30000);
+    const result = await worker.runAttempt(claimed);
     assert.equal(result.delivery.status, 'dead_lettered');
     assert.equal(result.delivery.lastError, 'destination_blocked');
   } finally {
@@ -313,9 +395,9 @@ test('a hard deadline stops a slow-drip response from holding a worker slot', { 
     const seeded = await seedDelivery(store, 'http://127.0.0.1:' + port + '/hook');
     await store.updateEndpoint(seeded.ep.id, seeded.org.id, { timeoutMs: 120 });
     const worker = createWorker(store, { workerId: 'w-deadline' });
-    const delivery = (await store.getDelivery('dlv_test', null)).delivery;
+    const claimed = await store.claimDueDelivery('w-deadline', 30000);
     const started = Date.now();
-    const result = await worker.runAttempt(delivery);
+    const result = await worker.runAttempt(claimed);
     const elapsed = Date.now() - started;
     assert.ok(elapsed >= 100, 'the slow endpoint should have been contacted');
     assert.ok(elapsed < 2000, `the hard deadline should bound the attempt, took ${elapsed}ms`);
