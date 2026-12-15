@@ -53,6 +53,33 @@ test('/healthz/workers rejects stale heartbeats even when rows still exist', asy
   assert.equal(res.body.max_age_seconds, 60);
 });
 
+test('/readyz returns 503 when storage is not writable', async () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'signalmesh-ro-'));
+  const dataFile = path.join(dir, 'db.json');
+  fs.writeFileSync(dataFile, JSON.stringify({ organizations: [], keys: [], events: [], endpoints: [], deliveries: [], idempotency: {}, audit: [], worker_heartbeats: [] }));
+  fs.chmodSync(dir, 0o555);
+  try {
+    const store = {
+      kind: 'json',
+      ping: async () => {
+        fs.accessSync(dir, fs.constants.W_OK);
+        return true;
+      },
+      listWorkerHeartbeats: async () => [],
+    };
+    const app = createApp({ store, config });
+    const res = await get(app, '/readyz');
+    assert.equal(res.status, 503);
+    assert.equal(res.body.status, 'unavailable');
+  } finally {
+    fs.chmodSync(dir, 0o755);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('/readyz still accepts traffic when workers are stale, but reports zero workers', async () => {
   const stale = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
   const res = await get(appWithHeartbeats([{ worker_id: 'w-old', last_seen_at: stale }]), '/readyz');
