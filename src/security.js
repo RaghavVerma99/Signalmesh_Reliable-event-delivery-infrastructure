@@ -62,6 +62,17 @@ for (const [network, prefix, family] of BLOCKED_NETWORKS) {
 
 const BLOCKED_OUTBOUND_PORTS = new Set([21, 22, 23, 25, 53, 110, 143, 3306, 5432, 6379, 27017, 15672]);
 
+function parseAllowedOutboundPorts(raw) {
+  if (!raw || !String(raw).trim()) return null;
+  const ports = String(raw)
+    .split(',')
+    .map((s) => parseInt(s.trim(), 10))
+    .filter((n) => Number.isInteger(n) && n > 0 && n <= 65535);
+  return ports.length ? new Set(ports) : null;
+}
+
+const ALLOWED_OUTBOUND_PORTS = parseAllowedOutboundPorts(process.env.SIGNALMESH_ALLOWED_OUTBOUND_PORTS || '');
+
 function isBlockedIp(ip) {
   try {
     const family = String(ip).includes(':') ? 'ipv6' : 'ipv4';
@@ -131,12 +142,12 @@ async function resolveHostname(hostname) {
   } else if (candidate === 'localhost' || candidate.endsWith('.localhost')) {
     ips = ['127.0.0.1', '::1'];
   } else {
-    try {
-      const resolved = await dns.promises.resolve(hostname);
-      ips = resolved || [];
-    } catch {
-      return { ok: false, error: 'dns_resolution_failed' };
-    }
+    const results = [];
+    const [v4, v6] = await Promise.allSettled([dns.promises.resolve4(hostname), dns.promises.resolve6(hostname)]);
+    if (v4.status === 'fulfilled') results.push(...v4.value);
+    if (v6.status === 'fulfilled') results.push(...v6.value);
+    if (results.length === 0) return { ok: false, error: 'dns_resolution_failed' };
+    ips = results;
   }
   return { ok: true, ips };
 }
@@ -156,6 +167,9 @@ async function validateDeliveryUrl(rawUrl) {
   }
   const port = parsed.port ? parseInt(parsed.port, 10) : parsed.protocol === 'https:' ? 443 : 80;
   if (!Number.isNaN(port) && BLOCKED_OUTBOUND_PORTS.has(port)) {
+    return { ok: false, error: 'blocked_port' };
+  }
+  if (!Number.isNaN(port) && ALLOWED_OUTBOUND_PORTS && !ALLOWED_OUTBOUND_PORTS.has(port)) {
     return { ok: false, error: 'blocked_port' };
   }
   const hostname = parsed.hostname;
@@ -194,8 +208,14 @@ async function recheckDeliveryDestination(rawUrl) {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     return { ok: false, error: 'invalid_protocol' };
   }
+  if (IS_PRODUCTION && parsed.protocol !== 'https:') {
+    return { ok: false, error: 'https_required' };
+  }
   const port = parsed.port ? parseInt(parsed.port, 10) : parsed.protocol === 'https:' ? 443 : 80;
   if (!Number.isNaN(port) && BLOCKED_OUTBOUND_PORTS.has(port)) {
+    return { ok: false, error: 'blocked_port' };
+  }
+  if (!Number.isNaN(port) && ALLOWED_OUTBOUND_PORTS && !ALLOWED_OUTBOUND_PORTS.has(port)) {
     return { ok: false, error: 'blocked_port' };
   }
   const hostname = parsed.hostname;

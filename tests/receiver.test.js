@@ -9,10 +9,11 @@ const { encryptSecret, signDelivery } = require('../src/security');
 
 const config = Object.assign({}, defaultConfig, {
   rateLimit: { enabled: false },
-  dashboardEnabled: false,
+  dashboardEnabled: true,
 });
 
 const payload = { event_id: 'evt_vec', delivery_id: 'dlv_vec', event_type: 'order.created', data: { id: 42 } };
+const NOW_TS = String(Math.floor(Date.now() / 1000));
 const body = JSON.stringify(payload);
 
 function receiverApp({ current = 'whsec_current', previous = null } = {}) {
@@ -30,7 +31,7 @@ function receiverApp({ current = 'whsec_current', previous = null } = {}) {
   return createApp({ store, config });
 }
 
-async function post(app, { secret, timestamp = '1790000000', signatureTimestamp = timestamp, bodyBytes = body, signatureBody = body }) {
+async function post(app, { secret, timestamp = NOW_TS, signatureTimestamp = timestamp, bodyBytes = body, signatureBody = body }) {
   const server = await new Promise((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
