@@ -61,3 +61,39 @@ POST /v1/events
   read).
 - **Idempotent ingestion.** An optional `Idempotency-Key` deduplicates events
   and rejects reuse with a different payload.
+
+## API
+
+All `/v1` routes require `Authorization: Bearer <KEY>`, except the bootstrap
+`POST /v1/keys`, which succeeds only while no key exists. Errors use
+`{"error":{"code","message","request_id"}}`.
+
+| Area       | Routes                                                                                          |
+| ---------- | ----------------------------------------------------------------------------------------------- |
+| Keys       | `POST/GET /v1/keys`, `POST /v1/keys/:id/revoke`, `POST /v1/keys/:id/rotate`                     |
+| Events     | `POST/GET /v1/events`, `GET /v1/events/:id`                                                     |
+| Endpoints  | `POST/GET /v1/endpoints`, `GET/PATCH/DELETE /v1/endpoints/:id`, `POST .../rotate-secret`        |
+| Deliveries | `GET /v1/deliveries`, `GET /v1/deliveries/:id`, `.../attempts`, `.../replay`, `.../cancel`      |
+| Audit      | `GET /v1/audit`                                                                                 |
+| Operations | `GET /healthz`, `/readyz`, `/healthz/workers`, `/metrics`                                       |
+
+List routes accept `limit` (max 200) and cursor pagination; events and
+deliveries support filters such as `event_type`, `status`, and `endpoint_id`.
+See `api/openapi.yaml` for the full contract.
+
+Minimal flow:
+
+```bash
+KEY=$(curl -s -X POST localhost:8080/v1/keys \
+  -H 'Content-Type: application/json' -d '{"name":"demo"}' \
+  | node -pe 'JSON.parse(require("fs").readFileSync(0)).key.key')
+
+curl -X POST localhost:8080/v1/endpoints \
+  -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -d '{"name":"orders","url":"http://127.0.0.1:8080/demo/orders","event_types":["order.created"]}'
+
+curl -X POST localhost:8080/v1/events \
+  -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: order-1' \
+  -d '{"event_type":"order.created","data":{"order_id":"ord_789"}}'
+```
