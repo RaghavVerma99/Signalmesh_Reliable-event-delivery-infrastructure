@@ -374,6 +374,69 @@ test('per-endpoint concurrency cap defers extra deliveries until a slot frees', 
   }
 });
 
+test('per-endpoint rate limit defers deliveries after the per-minute budget is used', async () => {
+  const { store, dataFile } = tempStore();
+  try {
+    await store.init();
+    const now = new Date().toISOString();
+    const org = await store.createOrganization('rate');
+    await store.insertEndpoint({
+      id: 'ep_rate',
+      organizationId: org.id,
+      name: 'rate',
+      url: 'http://127.0.0.1:9/hook',
+      eventTypes: ['x'],
+      active: true,
+      signingSecret: 'plain:whsec_test',
+      timeoutMs: 1000,
+      maxAttempts: 3,
+      baseDelayMs: 10,
+      maxDelayMs: 100,
+      maxConcurrency: 0,
+      rateLimitPerMinute: 1,
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+    });
+    for (const id of ['dlv_rate_1', 'dlv_rate_2']) {
+      await store.ingestEvent({
+        event: { id: 'evt_' + id, organizationId: org.id, eventType: 'x', data: {}, occurredAt: null, metadata: {}, createdAt: now, deliveries: [id] },
+        deliveries: [
+          {
+            id,
+            organizationId: org.id,
+            eventId: 'evt_' + id,
+            eventType: 'x',
+            endpointId: 'ep_rate',
+            status: 'pending',
+            attemptCount: 0,
+            nextAttemptAt: new Date(Date.now() - 1000).toISOString(),
+            lastStatusCode: null,
+            lastError: null,
+            createdAt: now,
+            updatedAt: now,
+            attempts: [],
+          },
+        ],
+        idempotency: null,
+      });
+    }
+
+    const first = await store.claimDueDelivery('w-rate', 30000);
+    assert.ok(first);
+    assert.equal(first.id, 'dlv_rate_1');
+
+    const blocked = await store.claimDueDelivery('w-rate', 30000);
+    assert.equal(blocked, null, 'rate-limited endpoint should not dispatch a second delivery in the same minute');
+  } finally {
+    try {
+      fs.unlinkSync(dataFile);
+    } catch {
+      /* ignore */
+    }
+  }
+});
+
 test('worker dead-letters a destination that fails the SSRF check', async () => {
   const { store, dataFile } = tempStore();
   try {
