@@ -300,6 +300,80 @@ test('worker dead-letters an undecryptable endpoint secret as a config error', a
   }
 });
 
+test('per-endpoint concurrency cap defers extra deliveries until a slot frees', async () => {
+  const { store, dataFile } = tempStore();
+  try {
+    await store.init();
+    const now = new Date().toISOString();
+    const org = await store.createOrganization('cap');
+    await store.insertEndpoint({
+      id: 'ep_cap',
+      organizationId: org.id,
+      name: 'cap',
+      url: 'http://127.0.0.1:9/hook',
+      eventTypes: ['x'],
+      active: true,
+      signingSecret: 'plain:whsec_test',
+      timeoutMs: 1000,
+      maxAttempts: 3,
+      baseDelayMs: 10,
+      maxDelayMs: 100,
+      maxConcurrency: 1,
+      rateLimitPerMinute: 0,
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+    });
+    for (const id of ['dlv_cap_1', 'dlv_cap_2']) {
+      await store.ingestEvent({
+        event: { id: 'evt_' + id, organizationId: org.id, eventType: 'x', data: {}, occurredAt: null, metadata: {}, createdAt: now, deliveries: [id] },
+        deliveries: [
+          {
+            id,
+            organizationId: org.id,
+            eventId: 'evt_' + id,
+            eventType: 'x',
+            endpointId: 'ep_cap',
+            status: 'pending',
+            attemptCount: 0,
+            nextAttemptAt: new Date(Date.now() - 1000).toISOString(),
+            lastStatusCode: null,
+            lastError: null,
+            createdAt: now,
+            updatedAt: now,
+            attempts: [],
+          },
+        ],
+        idempotency: null,
+      });
+    }
+
+    const first = await store.claimDueDelivery('w-cap', 30000);
+    assert.ok(first);
+    assert.equal(first.id, 'dlv_cap_1');
+
+    const blocked = await store.claimDueDelivery('w-cap-2', 30000);
+    assert.equal(blocked, null, 'second delivery should wait for endpoint concurrency slot');
+
+    await store.recordAttempt({
+      deliveryId: first.id,
+      workerId: 'w-cap',
+      attempt: attempt(1, 200),
+      outcome: { type: 'succeeded', error: null, statusCode: 200 },
+    });
+
+    const second = await store.claimDueDelivery('w-cap-2', 30000);
+    assert.ok(second);
+    assert.equal(second.id, 'dlv_cap_2');
+  } finally {
+    try {
+      fs.unlinkSync(dataFile);
+    } catch {
+      /* ignore */
+    }
+  }
+});
+
 test('worker dead-letters a destination that fails the SSRF check', async () => {
   const { store, dataFile } = tempStore();
   try {
