@@ -97,3 +97,41 @@ curl -X POST localhost:8080/v1/events \
   -H 'Idempotency-Key: order-1' \
   -d '{"event_type":"order.created","data":{"order_id":"ord_789"}}'
 ```
+
+## Configuration
+
+Copy [`.env.example`](./.env.example) to `.env` and adjust it. Production
+requires all of:
+
+- `SIGNALMESH_ENV=production`
+- `SIGNALMESH_DATA_FILE` — absolute path on a persistent volume
+- `SIGNALMESH_SECRET_ENCRYPTION_KEY` — 32-byte hex for AES-256-GCM
+- `SIGNALMESH_API_KEY_PEPPER` — 32-byte hex for API-key hashing
+
+The process refuses to start if any are missing or invalid.
+
+Other groups of settings:
+
+| Group        | Variables                                                                                   |
+| ------------ | ------------------------------------------------------------------------------------------- |
+| Delivery     | `SIGNALMESH_DELIVERY_TIMEOUT_MS`, `SIGNALMESH_MAX_ATTEMPTS`, retry base/max delay, lease    |
+| Worker       | `SIGNALMESH_WORKER_CONCURRENCY`, poll interval, health max age, shutdown timeout            |
+| Limits       | request/event byte caps, tenant rate limits, per-endpoint timeout/attempt/event-type/concurrency/rate caps |
+| Retention    | event, delivery, and audit retention days; sweep interval                                   |
+| Security     | optional outbound port allowlist, dashboard/demo enablement, internal tick token            |
+| Logging      | `SIGNALMESH_LOG_LEVEL`                                                                      |
+
+Retries and delivery caps are configurable per endpoint at runtime
+(`max_attempts`, `base_delay_ms`, `max_delay_ms`, `max_concurrency`,
+`rate_limit_per_minute`) via `PATCH /v1/endpoints/:id`.
+
+### Rotation
+
+- **Webhook signing secret:** `POST /v1/endpoints/:id/rotate-secret` keeps the
+  previous secret valid during an overlap window.
+- **Encryption key:** set `SIGNALMESH_SECRET_ENCRYPTION_KEY_PREVIOUS` while
+  re-encrypting; see the runbook.
+- **API key:** `POST /v1/keys/:id/rotate` revokes the old key and returns the
+  new secret once.
+- **API-key pepper:** changing it invalidates every stored key hash, so it has
+  no in-place rotation path.
