@@ -73,6 +73,8 @@ paths:
                 properties:
                   data: { type: array, items: { type: object } }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /v1/keys/{id}/revoke:
     post:
@@ -82,7 +84,45 @@ paths:
         - $ref: '#/components/parameters/Id'
       responses:
         '200': { description: Revoked }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/keys/{id}/rotate:
+    post:
+      tags: [keys]
+      summary: Rotate an API key (creates a replacement and revokes the old key)
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '201':
+          description: New key created; previous key revoked (secret shown once)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  key: { type: object }
+                  rotated_from: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /v1/events/{id}:
+    get:
+      tags: [events]
+      summary: Get an event and its deliveries
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Event detail
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /v1/events:
     post:
@@ -126,6 +166,8 @@ paths:
                 properties:
                   event_id: { type: string }
                   idempotent: { type: boolean }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
         '429': { $ref: '#/components/responses/RateLimited' }
@@ -153,6 +195,9 @@ paths:
                   data: { type: array, items: { $ref: '#/components/schemas/Event' } }
                   next_cursor: { type: string, nullable: true }
                   total: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /v1/endpoints:
     post:
@@ -182,10 +227,20 @@ paths:
                 properties:
                   endpoint: { $ref: '#/components/schemas/Endpoint' }
                   signing_secret: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/Validation' }
+        '429': { $ref: '#/components/responses/RateLimited' }
     get:
       tags: [endpoints]
       summary: List endpoints
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string }
       responses:
         '200':
           description: Endpoints in the caller's organization
@@ -195,7 +250,11 @@ paths:
                 type: object
                 properties:
                   data: { type: array, items: { $ref: '#/components/schemas/Endpoint' } }
+                  next_cursor: { type: string, nullable: true }
                   total: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /v1/endpoints/{id}:
     parameters:
@@ -278,6 +337,9 @@ paths:
         - name: endpoint_id
           in: query
           schema: { type: string }
+        - name: delivery_id
+          in: query
+          schema: { type: string }
         - name: limit
           in: query
           schema: { type: integer, maximum: 200, default: 50 }
@@ -295,6 +357,9 @@ paths:
                   data: { type: array, items: { $ref: '#/components/schemas/Delivery' } }
                   next_cursor: { type: string, nullable: true }
                   total: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /v1/deliveries/{id}:
     get:
@@ -374,6 +439,9 @@ paths:
         - name: limit
           in: query
           schema: { type: integer, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string }
       responses:
         '200':
           description: Audit page
@@ -383,7 +451,11 @@ paths:
                 type: object
                 properties:
                   data: { type: array, items: { $ref: '#/components/schemas/AuditRecord' } }
+                  next_cursor: { type: string, nullable: true }
                   total: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /healthz:
     get:
@@ -542,6 +614,7 @@ components:
         attempt_count: { type: integer }
         next_attempt_at: { type: string, format: date-time, nullable: true }
         cancel_requested: { type: boolean, description: True when an in-flight attempt has been asked to stop retrying }
+        replay_of: { type: string, nullable: true, description: Original delivery ID when this delivery was created by replay }
         last_status_code: { type: integer, nullable: true }
         last_error: { type: string, nullable: true }
         created_at: { type: string, format: date-time }
@@ -566,7 +639,7 @@ components:
         error_class:
           type: string
           nullable: true
-          description: 'timeout, network, destination_blocked, http_<status>, retry_exhausted, ...'
+          description: 'timeout, network, destination_blocked, endpoint_secret_invalid, http_<status>, retry_exhausted, ...'
         response_excerpt:
           type: string
           nullable: true
