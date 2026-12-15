@@ -217,6 +217,8 @@ paths:
                 active: { type: boolean }
                 timeout_seconds: { type: number }
                 max_attempts: { type: integer }
+                max_concurrency: { type: integer, minimum: 0, description: 'Max in-flight deliveries for this endpoint (0 = unlimited)' }
+                rate_limit_per_minute: { type: integer, minimum: 0, description: 'Max delivery dispatches per minute for this endpoint (0 = unlimited)' }
       responses:
         '201':
           description: Created (signing secret shown once)
