@@ -12,18 +12,15 @@ Requirements Specification (SRS) + Technical Design\
 **Audience:** Backend engineers, implementation agents/LLMs, reviewers,
 and contributors
 
-> **Implementation scope note.** This document also contains the original
-> proposed PostgreSQL/outbox architecture (§9 schema definitions, §20.2, and
-> related requirements). That architecture was **not implemented**; the
-> PostgreSQL backend, Vercel deployment and packaged deployment files were
-> removed. The shipped engine uses `src/storage/json.js` as its only store:
-> writes go to a temp file, are `fsync`ed, then renamed over the data file, and
-> the deliveries table itself is the durable work queue. There is no separate outbox or dispatcher — the
-> spec's `outbox_events` section (§9.9) is historical and explicitly descoped.
-> Where this document says PostgreSQL, read "durable JSON file on one host
-> with a persistent volume" for the implementation. For current setup and
-> operational procedures, use `README.md` and `docs/OPERATIONS.md`; this
-> document is retained for design history.
+> **Implementation scope note (authoritative).** This file is a **historical PRD/SRS/design blueprint**. It contains original proposals that were intentionally **not implemented** (PostgreSQL/outbox/SQL migrations, Go code layout, separate API/worker processes, Redis/Kafka/OTel, Docker/Vercel packaging, etc.). Do **not** treat the body below as normative for the shipped system.
+>
+> **Authoritative current contract (shipped):**
+> - `README.md` — product behavior, setup, limits, and public API summary.
+> - `docs/OPERATIONS.md` — production operations, backup/restore, rotation, retention, health.
+> - `api/openapi.yaml` — public HTTP contract (routes/schemas).
+> - `src/` + `tests/` — actual implementation and executable behavior.
+>
+> **Shipped architecture (current):** Node.js 22+ modular monolith in one process (API + worker), single-host JSON file store (`src/storage/json.js`) as the only durable backend. Writes are atomic (temp file + fsync + rename + directory fsync where supported). The deliveries record is the durable work queue; there is no separate outbox/dispatcher. Sections below that mention PostgreSQL, Go packages, migrations, OTel, Docker, Redis, or separate processes are historical design context unless explicitly marked as implemented.
 
 ------------------------------------------------------------------------
 
@@ -795,7 +792,7 @@ failure. - `503` required dependency unavailable.
 
 ------------------------------------------------------------------------
 
-# 9. Data Model and Database Requirements
+# 9. Data Model and Database Requirements (historical SQL blueprint; shipped store is JSON)
 
 The following is a logical schema. Exact column types and constraints
 should be finalized during implementation.
@@ -1173,7 +1170,7 @@ One endpoint repeatedly times out or returns 5xx.
 
 ------------------------------------------------------------------------
 
-# 14. Configuration Specification
+# 14. Configuration Specification (partially historical; see `.env.example` for shipped names)
 
 Use environment variables, with documented defaults.
 
@@ -1210,7 +1207,7 @@ Never commit real secrets or production database credentials.
 
 ------------------------------------------------------------------------
 
-# 15. Recommended Repository Structure
+# 15. Recommended Repository Structure (historical Go-oriented blueprint)
 
 ``` text
 SignalMesh/
@@ -1426,7 +1423,7 @@ The MVP is complete only when all of the following are true:
 
 ------------------------------------------------------------------------
 
-# 19. Implementation Guidance for an LLM Coding Agent
+# 19. Implementation Guidance for an LLM Coding Agent (historical blueprint; see scope note)
 
 This section is intended to be used as implementation instructions for a
 coding agent.
@@ -1521,7 +1518,7 @@ Use this as the first instruction to your coding agent:
 
 ------------------------------------------------------------------------
 
-# 20. Sources and Reference Material for Implementation
+# 20. Sources and Reference Material for Implementation (historical/reference)
 
 The following official documentation and engineering references should
 be treated as the primary reading list. An LLM coding agent should

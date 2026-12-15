@@ -96,7 +96,7 @@ For fast dead-lettering locally, use `SIGNALMESH_MAX_ATTEMPTS=3` and
 Copy `.env.example` to `.env` and adjust it. Production requires:
 
 - `SIGNALMESH_ENV=production`
-- `SIGNALMESH_DATA_FILE` — absolute path on a persistent volume
+- `SIGNALMESH_DATA_FILE` — explicitly set absolute path on a persistent volume
 - `SIGNALMESH_SECRET_ENCRYPTION_KEY` — 32-byte hex key for signing secrets
 - `SIGNALMESH_API_KEY_PEPPER` — 32-byte hex pepper for API-key hashes
 
@@ -159,7 +159,7 @@ demo and internal routes are deliberately excluded.
 
 - The JSON store coordinates a single host only.
 - Rate limiting is in-process; use a gateway for a hard multi-instance cap.
-- `/dashboard` is an unauthenticated demo UI, disabled in production.
+- `/dashboard` and the local `/demo/*` receivers are unauthenticated demo surfaces, disabled by default in production (enable only for local/demo use via `SIGNALMESH_ENABLE_DASHBOARD=true`).
 - Request signatures bind a timestamp, but neither the engine nor the mock
   receiver enforces a freshness window. Consumers must reject old timestamps.
 - Backup/restore is a filesystem operation (see the runbook), not a CLI command.
