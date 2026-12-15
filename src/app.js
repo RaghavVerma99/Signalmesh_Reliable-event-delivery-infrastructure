@@ -661,6 +661,18 @@ function createApp(deps) {
       if (patch.baseDelayMs !== undefined && patch.maxDelayMs !== undefined && patch.maxDelayMs < patch.baseDelayMs) {
         return res.status(422).json(errorBody('validation_failed', 'max_delay_ms must be >= base_delay_ms', req.id));
       }
+      if (body.max_concurrency !== undefined) {
+        if (typeof body.max_concurrency !== 'number' || !Number.isInteger(body.max_concurrency) || body.max_concurrency < 0) {
+          return res.status(422).json(errorBody('validation_failed', 'max_concurrency must be an integer >= 0 (0 = unlimited)', req.id));
+        }
+        patch.maxConcurrency = body.max_concurrency;
+      }
+      if (body.rate_limit_per_minute !== undefined) {
+        if (typeof body.rate_limit_per_minute !== 'number' || !Number.isInteger(body.rate_limit_per_minute) || body.rate_limit_per_minute < 0) {
+          return res.status(422).json(errorBody('validation_failed', 'rate_limit_per_minute must be an integer >= 0 (0 = unlimited)', req.id));
+        }
+        patch.rateLimitPerMinute = body.rate_limit_per_minute;
+      }
       if (typeof body.url === 'string' && body.url.trim()) {
         const url = body.url.trim();
         let parsed;
