@@ -61,6 +61,8 @@ module.exports = {
     maxTimeoutMs: Math.max(1000, int('SIGNALMESH_MAX_ENDPOINT_TIMEOUT_MS', 60000)),
     maxAttempts: Math.max(1, int('SIGNALMESH_MAX_ENDPOINT_ATTEMPTS', 20)),
     maxEventTypes: Math.max(1, int('SIGNALMESH_MAX_EVENT_TYPES', 100)),
+    // 0 means unlimited. Per-endpoint values can be set lower via the API.
+    defaultMaxConcurrency: Math.max(0, int('SIGNALMESH_ENDPOINT_MAX_CONCURRENCY', 0)),
   },
   retention: {
     // Rows older than this are removed by the maintenance sweep.
