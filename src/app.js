@@ -48,6 +48,8 @@ function publicEndpoint(ep) {
     active: ep.active,
     timeout_seconds: ep.timeoutMs ? ep.timeoutMs / 1000 : 10,
     max_attempts: ep.maxAttempts || 3,
+    base_delay_ms: ep.baseDelayMs == null ? 2000 : ep.baseDelayMs,
+    max_delay_ms: ep.maxDelayMs == null ? 3600000 : ep.maxDelayMs,
     created_at: ep.createdAt,
     updated_at: ep.updatedAt,
     deleted_at: ep.deletedAt || null,
@@ -66,6 +68,7 @@ function publicDelivery(d) {
     last_status_code: d.lastStatusCode || null,
     last_error: d.lastError || null,
     cancel_requested: !!d.cancelRequested,
+    replay_of: d.replayOf || null,
     created_at: d.createdAt,
     updated_at: d.updatedAt,
   };
@@ -280,12 +283,7 @@ function createApp(deps) {
     asyncHandler(async (req, res) => {
       const body = req.body || {};
       const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : 'default';
-      let organizationId = req.organizationId;
-      if (req.bootstrap) {
-        const orgName = typeof body.organization === 'string' && body.organization.trim() ? body.organization.trim() : 'default';
-        const org = await store.createOrganization(orgName);
-        organizationId = org.id;
-      }
+      let organizationId;
       const ownScopes = Array.isArray(req.key && req.key.scopes) ? req.key.scopes : [];
       const legacyAdmin = !!(req.key && !Array.isArray(req.key.scopes));
       // Bootstrap and legacy scope-less keys explicitly create admin keys.
@@ -305,6 +303,33 @@ function createApp(deps) {
         }
       }
       const scopes = normalizeScopes(requestedScopes);
+      if (req.bootstrap) {
+        const orgName = typeof body.organization === 'string' && body.organization.trim() ? body.organization.trim() : 'default';
+        const boot = await store.bootstrapFirstKey({ name, organizationName: orgName, scopes });
+        if (!boot.created) {
+          return res.status(401).json(errorBody('unauthorized', 'Bootstrap already completed; authenticate with an existing API key', req.id));
+        }
+        organizationId = boot.organization.id;
+        await writeAudit(
+          {
+            organizationId,
+            actorKeyId: boot.key.id,
+            action: 'api_key.created',
+            resourceType: 'api_key',
+            resourceId: boot.key.id,
+            metadata: { name: boot.key.name, scopes, bootstrap: true },
+          },
+          req,
+          res
+        );
+        log('info', 'api_key_created', { key_id: boot.key.id, organization_id: organizationId, name: boot.key.name, bootstrap: true });
+        return res.status(201).json({
+          key: boot.key,
+          organization_id: organizationId,
+          note: 'Store this key now. SignalMesh only stores its hash.',
+        });
+      }
+      organizationId = req.organizationId;
       const created = await store.createKey({ name, organizationId, scopes });
       await writeAudit(
         {
@@ -345,6 +370,25 @@ function createApp(deps) {
       await audit(req, res, 'api_key.revoked', 'api_key', key.id, { name: key.name });
       log('info', 'api_key_revoked', { key_id: key.id, organization_id: req.organizationId });
       return res.json({ revoked: true, id: key.id, revoked_at: key.revokedAt });
+    })
+  );
+
+  app.post(
+    '/v1/keys/:id/rotate',
+    requireScope('keys:write'),
+    asyncHandler(async (req, res) => {
+      const rotated = await store.rotateKey(req.params.id, req.organizationId);
+      if (!rotated) return res.status(404).json(errorBody('not_found', 'API key not found or already revoked', req.id));
+      await audit(req, res, 'api_key.rotated', 'api_key', rotated.key.id, {
+        name: rotated.key.name,
+        rotated_from: rotated.revokedKeyId,
+      });
+      log('info', 'api_key_rotated', { key_id: rotated.key.id, rotated_from: rotated.revokedKeyId, organization_id: req.organizationId });
+      return res.status(201).json({
+        key: rotated.key,
+        rotated_from: rotated.revokedKeyId,
+        note: 'Store this key now. The previous key has been revoked.',
+      });
     })
   );
 
@@ -464,6 +508,30 @@ function createApp(deps) {
     })
   );
 
+  app.get(
+    '/v1/events/:id',
+    requireScope('events:read'),
+    asyncHandler(async (req, res) => {
+      const event = await store.getEvent(req.params.id, req.organizationId);
+      if (!event) return res.status(404).json(errorBody('not_found', 'Event not found', req.id));
+      const deliveries = await store.listDeliveries({ organizationId: req.organizationId, eventId: event.id, limit: 200 });
+      return res.json({
+        event: {
+          id: event.id,
+          event_id: event.id,
+          event_type: event.eventType,
+          data: event.data,
+          occurred_at: event.occurredAt,
+          metadata: event.metadata,
+          created_at: event.createdAt,
+          deliveries: (event.deliveries || []).slice(),
+          delivery_count: deliveries.total,
+        },
+        deliveries: deliveries.data.map(publicDelivery),
+      });
+    })
+  );
+
   // ---- endpoints -------------------------------------------------------
   app.post(
     '/v1/endpoints',
@@ -571,6 +639,15 @@ function createApp(deps) {
           return res.status(422).json(errorBody('validation_failed', 'max_attempts exceeds the maximum of ' + config.delivery.maxAttempts, req.id));
         }
         patch.maxAttempts = Math.floor(body.max_attempts);
+      }
+      if (typeof body.base_delay_ms === 'number' && body.base_delay_ms >= 0) {
+        patch.baseDelayMs = Math.floor(body.base_delay_ms);
+      }
+      if (typeof body.max_delay_ms === 'number' && body.max_delay_ms >= 0) {
+        patch.maxDelayMs = Math.floor(body.max_delay_ms);
+      }
+      if (patch.baseDelayMs !== undefined && patch.maxDelayMs !== undefined && patch.maxDelayMs < patch.baseDelayMs) {
+        return res.status(422).json(errorBody('validation_failed', 'max_delay_ms must be >= base_delay_ms', req.id));
       }
       if (typeof body.url === 'string' && body.url.trim()) {
         const url = body.url.trim();
@@ -711,6 +788,7 @@ function createApp(deps) {
         attemptCount: 0,
         nextAttemptAt: now,
         cancelRequested: false,
+        replayOf: original.id,
         lastStatusCode: null,
         lastError: null,
         createdAt: now,
@@ -780,37 +858,43 @@ function createApp(deps) {
     })
   );
 
-  // ---- demo receivers (local demo only) -------------------------------
-  const demoHits = {};
-  app.post(
-    '/demo/orders',
-    asyncHandler(async (req, res) => {
-      const deliveryId = req.headers['x-signalmesh-delivery-id'];
-      const result = deliveryId ? await store.getDelivery(deliveryId, null) : null;
-      const rawSecrets = result && result.endpoint ? [result.endpoint.signingSecret, result.endpoint.signingSecretPrevious].filter(Boolean) : [];
-      const secrets = rawSecrets.map((value) => decryptSecret(value));
-      const sig = String(req.headers['x-signalmesh-signature'] || '');
-      const ts = String(req.headers['x-signalmesh-timestamp'] || '');
-      const body = req.rawBody !== undefined ? req.rawBody : JSON.stringify(req.body);
-      const ok = secrets.some((secret) => verifyDeliverySignature(secret, ts, sig, body));
-      if (!ok) return res.status(401).json({ error: 'invalid_signature' });
-      return res.json({ ok: true, received_at: new Date().toISOString() });
-    })
-  );
-
-  app.post('/demo/orders-flaky', (req, res) => {
-    demoHits.flaky = (demoHits.flaky || 0) + 1;
-    if (demoHits.flaky <= 1) return res.status(500).json({ error: 'flaky failure' });
-    return res.json({ ok: true, hit: demoHits.flaky });
-  });
-
-  app.post('/demo/orders-down', (req, res) => {
-    res.status(500).json({ error: 'destination down' });
-  });
-
   if (config.dashboardEnabled) {
     app.get('/dashboard', (req, res) => {
       res.type('html').send(renderDashboard());
+    });
+
+    // Local demo receivers. Keep them opt-in with the dashboard so production
+    // deployments do not expose unauthenticated demo surfaces.
+    const demoHits = {};
+    app.post(
+      '/demo/orders',
+      asyncHandler(async (req, res) => {
+        const deliveryId = req.headers['x-signalmesh-delivery-id'];
+        const result = deliveryId ? await store.getDelivery(deliveryId, null) : null;
+        const rawSecrets = result && result.endpoint ? [result.endpoint.signingSecret, result.endpoint.signingSecretPrevious].filter(Boolean) : [];
+        const secrets = rawSecrets.map((value) => decryptSecret(value));
+        const sig = String(req.headers['x-signalmesh-signature'] || '');
+        const ts = String(req.headers['x-signalmesh-timestamp'] || '');
+        const tsNum = Number.parseInt(ts, 10);
+        const toleranceSeconds = Math.max(1, parseInt(process.env.SIGNALMESH_WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS || '300', 10) || 300);
+        if (!Number.isFinite(tsNum) || Math.abs(Math.floor(Date.now() / 1000) - tsNum) > toleranceSeconds) {
+          return res.status(401).json({ error: 'stale_timestamp' });
+        }
+        const body = req.rawBody !== undefined ? req.rawBody : JSON.stringify(req.body);
+        const ok = secrets.some((secret) => verifyDeliverySignature(secret, ts, sig, body));
+        if (!ok) return res.status(401).json({ error: 'invalid_signature' });
+        return res.json({ ok: true, received_at: new Date().toISOString() });
+      })
+    );
+
+    app.post('/demo/orders-flaky', (req, res) => {
+      demoHits.flaky = (demoHits.flaky || 0) + 1;
+      if (demoHits.flaky <= 1) return res.status(500).json({ error: 'flaky failure' });
+      return res.json({ ok: true, hit: demoHits.flaky });
+    });
+
+    app.post('/demo/orders-down', (req, res) => {
+      res.status(500).json({ error: 'destination down' });
     });
   }
 

@@ -53,6 +53,11 @@ test('an audit write failure does not fail the completed operation', async () =>
   const store = {
     kind: 'test',
     countKeys: async () => 0,
+    bootstrapFirstKey: async (input) => ({
+      created: true,
+      organization: { id: 'org_audit', name: input.organizationName || 'default' },
+      key: { id: 'key_audit', key: 'rel_audit', name: input.name, prefix: 'rel_audit', scopes: input.scopes || ['admin'], organizationId: 'org_audit', createdAt: new Date().toISOString() },
+    }),
     createOrganization: async (name) => ({ id: 'org_audit', name }),
     createKey: async (input) => Object.assign({ id: 'key_audit', key: 'rel_audit' }, input),
     appendAudit: async () => {
